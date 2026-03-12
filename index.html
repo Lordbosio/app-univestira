@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>UniCalc Online - Supabase</title>
+    <script src="https://cdn.jsdelivr.net"></script>
+    <style>
+        :root { --primary: #2c3e50; --bg: #f4f7f6; }
+        body { font-family: 'Segoe UI', sans-serif; background: var(--bg); padding: 20px; }
+        .container { max-width: 1200px; margin: auto; }
+        .block-card { background: white; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); margin-bottom: 30px; overflow: hidden; }
+        .block-header { background: var(--primary); color: white; padding: 15px; display: flex; justify-content: space-between; }
+        .block-header input { background: transparent; border: none; color: white; font-weight: bold; font-size: 1.2em; width: 50%; }
+        .block-summary { background: #dfe6e9; padding: 10px; display: flex; justify-content: space-around; font-weight: bold; }
+        table { width: 100%; border-collapse: collapse; }
+        th, td { padding: 10px; border-bottom: 1px solid #eee; text-align: center; }
+        input { padding: 5px; border: 1px solid #ddd; border-radius: 4px; text-align: center; width: 80%; }
+        .status-cell { font-weight: bold; border-radius: 4px; padding: 4px; }
+        .btn { padding: 10px 20px; border: none; border-radius: 5px; cursor: pointer; font-weight: bold; transition: 0.3s; }
+        .btn-add { background: #27ae60; color: white; margin-bottom: 20px; }
+        .btn-save { background: #2980b9; color: white; position: fixed; bottom: 20px; right: 20px; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>🎓 Gestione Blocchi Materie</h1>
+    <div style="margin-bottom: 20px;">
+        <button class="btn btn-add" onclick="addBlock()">+ Aggiungi Nuovo Blocco</button>
+        <label> Limite Assenze: <input type="number" id="globalLimit" value="25" style="width:50px" oninput="calculateAll()">%</label>
+    </div>
+
+    <div id="blocksWrapper"></div>
+</div>
+
+<button class="btn btn-save" onclick="saveData()">💾 Salva su Cloud</button>
+
+<script>
+    // CONFIGURAZIONE SUPABASE (Inserisci i tuoi dati qui)
+    const SUPABASE_URL = 'https://TUO_PROGETTO.supabase.co';
+    const SUPABASE_KEY = 'TUA_CHIAVE_ANON_PUBBLICA';
+    const supabase = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    const USER_ID = 'studente_test_01'; // ID fisso per ora
+
+    // 1. CARICAMENTO AUTOMATICO ALL'AVVIO
+    window.onload = async () => {
+        const { data, error } = await supabase
+            .from('libretto_universitario')
+            .select('data_json')
+            .eq('id', USER_ID)
+            .single();
+
+        if (data && data.data_json) {
+            data.data_json.forEach(b => addBlock(b));
+        } else {
+            addBlock(); // Se vuoto, crea il primo blocco
+        }
+    };
+
+    function addBlock(data = null) {
+        const wrapper = document.getElementById('blocksWrapper');
+        const blockDiv = document.createElement('div');
+        blockDiv.className = 'block-card';
+        const bId = Date.now();
+        
+        blockDiv.innerHTML = `
+            <div class="block-header">
+                <input type="text" value="${data ? data.titolo : 'Nuovo Blocco'}" oninput="calculateAll()">
+                <button class="btn" style="background:#fff; color:#333; font-size:0.8em" onclick="addSubject(${bId})">+ Materia</button>
+            </div>
+            <div class="block-summary">
+                <span>Σ CFU: <span class="sum-cfu">0</span></span>
+                <span>% Assenza Media: <span class="avg-perc status-cell">0%</span></span>
+            </div>
+            <table>
+                <thead><tr><th>Materia</th><th>CFU</th><th>Ore Tot</th><th>Ore Ass.</th><th>% Ass.</th><th>Ore Rim.</th></tr></thead>
+                <tbody id="body-${bId}"></tbody>
+            </table>
+        `;
+        wrapper.appendChild(blockDiv);
+        if (data) data.materie.forEach(m => addSubject(bId, m));
+        else addSubject(bId);
+    }
+
+    function addSubject(bId, data = null) {
+        const tbody = document.getElementById(`body-${bId}`);
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td><input type="text" value="${data ? data.nome : ''}" placeholder="Materia"></td>
+            <td><input type="number" class="cfu" value="${data ? data.cfu : 0}" oninput="calculateAll()"></td>
+            <td><input type="number" class="o-tot" value="${data ? data.oTot : 0}" oninput="calculateAll()"></td>
+            <td><input type="number" class="o-ass" value="${data ? data.oAss : 0}" oninput="calculateAll()"></td>
+            <td class="p-ore status-cell">0%</td>
+            <td class="o-rim">0</td>
+        `;
+        tbody.appendChild(tr);
+        calculateAll();
+    }
+
+    function calculateAll() {
+        const limit = parseFloat(document.getElementById('globalLimit').value) || 25;
+        document.querySelectorAll('.block-card').forEach(block => {
+            let bCFU = 0, bOT = 0, bOA = 0;
+            block.querySelectorAll('tbody tr').forEach(row => {
+                const cfu = parseFloat(row.querySelector('.cfu').value) || 0;
+                const ot = parseFloat(row.querySelector('.o-tot').value) || 0;
+                const oa = parseFloat(row.querySelector('.o-ass').value) || 0;
+                const pOre = ot > 0 ? (oa / ot) * 100 : 0;
+                
+                row.querySelector('.p-ore').innerText = pOre.toFixed(1) + "%";
+                row.querySelector('.o-rim').innerText = ot - oa;
+                colorCell(row.querySelector('.p-ore'), pOre, limit);
+                bCFU += cfu; bOT += ot; bOA += oa;
+            });
+            const bAvg = bOT > 0 ? (bOA / bOT) * 100 : 0;
+            block.querySelector('.sum-cfu').innerText = bCFU;
+            block.querySelector('.avg-perc').innerText = bAvg.toFixed(1) + "%";
+            colorCell(block.querySelector('.avg-perc'), bAvg, limit);
+        });
+    }
+
+    function colorCell(el, val, limit) {
+        let hue = Math.max(0, 120 - (val / limit * 120));
+        el.style.backgroundColor = `hsl(${hue}, 100%, 85%)`;
+    }
+
+    // 2. SALVATAGGIO SUL CLOUD
+    async function saveData() {
+        const payload = [];
+        document.querySelectorAll('.block-card').forEach(block => {
+            const materie = [];
+            block.querySelectorAll('tbody tr').forEach(row => {
+                materie.push({
+                    nome: row.querySelector('td:nth-child(1) input').value,
+                    cfu: row.querySelector('.cfu').value,
+                    oTot: row.querySelector('.o-tot').value,
+                    oAss: row.querySelector('.o-ass').value
+                });
+            });
+            payload.push({ titolo: block.querySelector('.block-header input').value, materie });
+        });
+
+        const { error } = await supabase
+            .from('libretto_universitario')
+            .upsert({ id: USER_ID, data_json: payload });
+
+        if (error) alert("Errore: " + error.message);
+        else alert("Dati salvati correttamente!");
+    }
+// Trovi questi dati in: Settings (ingranaggio) -> API
+const SUPABASE_URL = 'https://xyz.supabase.co'; // Il tuo URL
+const SUPABASE_KEY = 'eyJhb...'; // La tua Anon Key
+
+</script>
+</body>
+</html>
